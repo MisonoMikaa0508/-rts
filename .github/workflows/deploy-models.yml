@@ -1,0 +1,62 @@
+name: Deploy GLB Models to Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Unpack ZIPs & Collect GLB Models
+        run: |
+          mkdir -p _site/models
+          find . -maxdepth 3 -name "*.zip" -print0 | while IFS= read -r -d '' zf; do
+            echo "Unpacking $zf"
+            unzip -oq "$zf" -d _site/models
+          done
+          find . -maxdepth 3 -name "*.glb" ! -path "./_site/*" -print0 | while IFS= read -r -d '' gf; do
+            cp -f "$gf" _site/models/
+          done
+          python3 - << 'PY'
+          import os, json
+          files = []
+          for root, _, fns in os.walk("_site/models"):
+              for fn in sorted(fns):
+                  if fn.lower().endswith(".glb"):
+                      rel = os.path.relpath(os.path.join(root, fn), "_site").replace("\\", "/")
+                      files.append(rel)
+          with open("_site/manifest.json", "w", encoding="utf-8") as f:
+              json.dump({"count": len(files), "files": sorted(files)}, f, ensure_ascii=False, indent=2)
+          with open("_site/index.html", "w", encoding="utf-8") as f:
+              f.write(f"<h1>IRON HORIZON Models ({len(files)} files)</h1><a href='manifest.json'>manifest.json</a>")
+          print(f"Total GLB models ready: {len(files)}")
+          PY
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
